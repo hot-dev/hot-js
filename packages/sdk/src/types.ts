@@ -32,6 +32,7 @@ export interface ApiErrorBody {
     message: string;
     request_id?: string;
     retry_after?: number;
+    event_id?: string;
   };
 }
 
