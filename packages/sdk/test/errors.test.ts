@@ -18,8 +18,29 @@ describe("HotApiError", () => {
     expect(error.code).toBe("rate_limit_exceeded");
     expect(error.requestId).toBe("req_123");
     expect(error.retryAfter).toBe(10);
+    expect(error.eventId).toBeUndefined();
     expect(error.headers.get("Retry-After")).toBe("10");
     expect(isHotApiError(error)).toBe(true);
+  });
+
+  it("preserves event_id on uncertain publish failures", () => {
+    const error = parseApiError(500, JSON.stringify({
+      error: {
+        code: "internal_error",
+        message: "Event delivery could not be confirmed.",
+        request_id: "req_456",
+        event_id: "019d0000-0000-7000-8000-000000000001",
+      },
+    }));
+
+    expect(error.status).toBe(500);
+    expect(error.eventId).toBe("019d0000-0000-7000-8000-000000000001");
+    expect(error.error?.event_id).toBe("019d0000-0000-7000-8000-000000000001");
+
+    const blank = parseApiError(500, JSON.stringify({
+      error: { code: "internal_error", message: "boom", event_id: "" },
+    }));
+    expect(blank.eventId).toBeUndefined();
   });
 
   it("recognizes HotKeyScopeError in both same-realm and cross-realm checks", () => {

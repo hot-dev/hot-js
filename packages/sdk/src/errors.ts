@@ -6,6 +6,8 @@ export class HotApiError extends Error {
   readonly code: string;
   readonly requestId?: string;
   readonly retryAfter?: number;
+  /** Generated event ID returned on uncertain publish failures for idempotent retry. */
+  readonly eventId?: string;
   readonly body: string;
   readonly error?: ApiErrorBody["error"];
   readonly headers: Headers;
@@ -18,6 +20,9 @@ export class HotApiError extends Error {
     this.code = parsed?.error?.code ?? "unknown";
     this.requestId = parsed?.error?.request_id;
     this.retryAfter = validRetryAfter(parsed?.error?.retry_after) ?? retryAfterFromHeader(headers);
+    this.eventId = typeof parsed?.error?.event_id === "string" && parsed.error.event_id
+      ? parsed.error.event_id
+      : undefined;
     this.body = body;
     this.error = parsed?.error;
     this.headers = headers ?? new Headers();
