@@ -11,6 +11,8 @@ export interface ProxyRequestBody {
   eventData?: unknown;
   stream_id?: string;
   streamId?: string;
+  event_id?: string;
+  eventId?: string;
 }
 
 /** A browser request after normalization, as `authorize` sees it. */
@@ -19,6 +21,11 @@ export interface ProxyEvent {
   event_data: unknown;
   /** Present only when `allowStreamId` accepted the browser's stream ID. */
   stream_id?: string;
+  /**
+   * Present only when `allowEventId` accepted the browser's event ID.
+   * `authorize` may set one itself, with or without `allowEventId`.
+   */
+  event_id?: string;
 }
 
 /**
@@ -56,6 +63,18 @@ export interface CreateHotProxyOptions {
    * the event this request published.
    */
   allowStreamId?: boolean | ((streamId: string, request: Request) => boolean | Promise<boolean>);
+  /**
+   * Accept a browser-supplied `event_id`, so a browser can send a request
+   * again without publishing twice. Default `false`: the ID is ignored and
+   * every request publishes a new event.
+   *
+   * A request that repeats an earlier event (same ID, type and data) is
+   * connected to that event's stream, whoever published it. Have `authorize`
+   * put the signed-in user's ID into `event_data`, so one user's request never
+   * matches another's event. Events are filtered to the runs of that event.
+   * Hot 3.0.27 and older ignore the ID and publish again.
+   */
+  allowEventId?: boolean | ((eventId: string, request: Request) => boolean | Promise<boolean>);
   /** Called when HOT_API_KEY (or equivalent) is missing. */
   onMissingToken?: () => Response;
   /** Maximum uncommitted SSE event buffer size in bytes for continued-stream filtering. Defaults to 16 MiB. */
@@ -109,10 +128,18 @@ export function createHotProxyHandler(
     };
     const streamId = body.stream_id ?? body.streamId;
     if (streamId !== undefined) {
-      if (typeof streamId !== "string" || !await streamIdAllowed(options.allowStreamId, streamId, request)) {
+      if (typeof streamId !== "string" || !await idAllowed(options.allowStreamId, streamId, request)) {
         if (options.allowStreamId) return jsonError(403, "stream_id is not allowed");
       } else {
         event.stream_id = streamId;
+      }
+    }
+    const eventId = body.event_id ?? body.eventId;
+    if (eventId !== undefined) {
+      if (typeof eventId !== "string" || !await idAllowed(options.allowEventId, eventId, request)) {
+        if (options.allowEventId) return jsonError(403, "event_id is not allowed");
+      } else {
+        event.event_id = eventId;
       }
     }
 
@@ -146,6 +173,7 @@ export function createHotProxyHandler(
           event_type: event.event_type,
           event_data: event.event_data,
           ...(event.stream_id ? { stream_id: event.stream_id } : {}),
+          ...(event.event_id ? { event_id: event.event_id } : {}),
         }),
         signal: request.signal,
       });
@@ -164,9 +192,10 @@ export function createHotProxyHandler(
       return jsonError(502, "Upstream returned no body");
     }
 
-    // A new stream holds only what this request started; a continued stream
-    // may carry other requests' runs, so it is filtered to this event's runs.
-    const responseBody = event.stream_id
+    // A new stream holds only what this request started. A continued stream,
+    // or the stream of an event published before with this event_id, may carry
+    // other requests' runs, so it is filtered to this event's runs.
+    const responseBody = event.stream_id || event.event_id
       ? upstream.body.pipeThrough(publishedEventFilter(options.maxSseBufferBytes))
       : upstream.body;
 
@@ -181,7 +210,11 @@ export function createHotProxyHandler(
   };
 }
 
-/** Normalize a proxy request body to Hot's subscribe-with-event shape. */
+/**
+ * Normalize a proxy request body to Hot's subscribe-with-event shape. A
+ * browser's `event_id` is left out: add it yourself once you have checked it
+ * (see `CreateHotProxyOptions.allowEventId`).
+ */
 export function normalizeProxyBody(body: ProxyRequestBody): SubscribeWithEventRequest {
   const eventType = body.event_type ?? body.eventType;
   if (!eventType) {
@@ -218,12 +251,12 @@ function eventTypeMatcher(policy: ProxyEventTypePolicy): (eventType: string, req
     || (!eventType.startsWith(RESERVED_PREFIX) && prefixes.some((prefix) => eventType.startsWith(prefix)));
 }
 
-async function streamIdAllowed(
-  policy: CreateHotProxyOptions["allowStreamId"],
-  streamId: string,
+async function idAllowed(
+  policy: CreateHotProxyOptions["allowStreamId"] | CreateHotProxyOptions["allowEventId"],
+  id: string,
   request: Request,
 ): Promise<boolean> {
-  if (typeof policy === "function") return await policy(streamId, request) === true;
+  if (typeof policy === "function") return await policy(id, request) === true;
   return policy === true;
 }
 

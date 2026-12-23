@@ -55,6 +55,18 @@ export interface SubscribeWithEventOptions extends SubscribeWithEventParams {
    * - Object — reconnect with custom options.
    */
   reconnect?: boolean | SubscribeReconnectOptions;
+  /**
+   * Also send the publishing request again when it fails before the server
+   * confirms the event: a lost connection, a 408 or any 5xx. Default `false`:
+   * only a 429 or 503 is retried, because the event may already be published.
+   *
+   * Needs an `event_id` in the body, which makes the server return the first
+   * request's event instead of publishing another; without one the call
+   * throws a `TypeError`. **Hot 3.0.27 and older ignore `event_id` on this
+   * request, so there a resend can publish the event twice.** Has no effect
+   * with `reconnect: false`.
+   */
+  retryPublish?: boolean;
 }
 
 export class StreamsResource {
@@ -93,12 +105,20 @@ export class StreamsResource {
    * Recommended for agent/chat clients — eliminates publish-then-subscribe races.
    *
    * Reconnects across the server's 5-minute limit by default. Pass
-   * `{ reconnect: false }` for the 1.0.x single-connection behavior.
+   * `{ reconnect: false }` for the 1.0.x single-connection behavior, and
+   * `{ retryPublish: true }` with an `event_id` in the body to also resend the
+   * publishing request after a lost connection.
    */
   subscribeWithEvent(
     body: SubscribeWithEventRequest,
     options?: SubscribeWithEventOptions,
   ): AsyncGenerator<StreamEvent, void, undefined> {
+    if (options?.retryPublish) {
+      if (!body.event_id) {
+        throw new TypeError("retryPublish needs an event_id in the subscribeWithEvent body");
+      }
+      JSON.stringify(body); // throw now: a body that cannot be encoded is not worth retrying
+    }
     if (options?.reconnect === false) {
       return this.subscribeWithEventOnce(body, options);
     }
@@ -117,7 +137,7 @@ export class StreamsResource {
         timeoutMessage: "Timeout waiting for the published event's run",
         exhaustedMessage: "stream ended before the published event's run completed",
       }),
-      retryOpen: true,
+      retryOpen: options?.retryPublish ? "transient" : "rejected",
     });
   }
 

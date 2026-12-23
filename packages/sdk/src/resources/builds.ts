@@ -10,6 +10,11 @@ import type {
 
 export interface UploadBuildOptions {
   file: BodyInit;
+  /**
+   * The file's SHA-256 in hex, with or without a `sha256:` prefix, or the hash
+   * recorded in the bundle's manifest. Any other value fails with 400
+   * `build_hash_mismatch`; Hot 3.0.27 and older do not check it.
+   */
   hash: string;
   build_id?: string;
   filename?: string;

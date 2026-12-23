@@ -83,6 +83,40 @@ describe("createHotProxyRoute", () => {
       .toEqual(["app:anything", "hot:call"]);
   });
 
+  it("ignores a browser event_id unless allowEventId accepts it", async () => {
+    const { hot, bodies } = upstream();
+    const send = { event_type: "chat:send", event_data: {} };
+    await createHotProxyRoute(hot, chat)(jsonRequest({ ...send, event_id: "theirs" }));
+    expect(bodies[0]).toEqual(send);
+
+    const checked = createHotProxyRoute(hot, { ...chat, allowEventId: (id) => id === "mine" });
+    for (const id of ["theirs", 7]) {
+      expect((await checked(jsonRequest({ ...send, event_id: id }))).status).toBe(403);
+    }
+    expect(bodies).toHaveLength(1);
+    expect((await checked(jsonRequest({ ...send, eventId: "mine" }))).status).toBe(200);
+    expect(bodies[1]).toEqual({ ...send, event_id: "mine" });
+  });
+
+  it("filters the stream of an accepted or server-set event_id to that event's runs", async () => {
+    const { hot, bodies } = upstream([
+      'data: {"type":"event:published","event_id":"e2","stream_id":"s1"}',
+      'data: {"type":"run:start","run":{"run_id":"r_other","event_id":"e1","run_type":"event"}}',
+      'data: {"type":"run:start","run":{"run_id":"r2","event_id":"e2","run_type":"event"}}',
+    ].map((block) => `${block}\n\n`).join(""));
+    const send = { event_type: "chat:send", event_data: {} };
+    const options: CreateHotProxyOptions[] = [
+      { ...chat, allowEventId: true },
+      { ...chat, authorize: (_request, event) => ({ ...event, event_id: "e2" }) },
+    ];
+    for (const option of options) {
+      const text = await (await createHotProxyRoute(hot, option)(jsonRequest({ ...send, event_id: "e2" }))).text();
+      expect(text).toContain('"run_id":"r2"');
+      expect(text).not.toContain("r_other");
+    }
+    expect(bodies).toEqual([{ ...send, event_id: "e2" }, { ...send, event_id: "e2" }]);
+  });
+
   it("ignores a browser stream_id unless allowStreamId accepts it", async () => {
     const { hot, bodies } = upstream();
     await createHotProxyRoute(hot, chat)(jsonRequest({ event_type: "chat:send", event_data: {}, stream_id: "victim" }));

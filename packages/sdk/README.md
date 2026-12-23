@@ -93,11 +93,11 @@ await hot.events.publish(event);
 - `hot.files` — upload, download, list, and delete files (including multipart uploads)
 - `hot.blobs` — download the raw bytes of a large payload spilled to blob storage (environment API key)
 - `hot.projects` — create, list, update, activate, deactivate, and delete projects
-- `hot.builds` — upload, download, deploy, and look up live/deployed builds
+- `hot.builds` — upload (`hash` is the file's SHA-256 or the bundle's manifest hash), download, deploy, and look up live/deployed builds
 - `hot.context` — manage encrypted project context variables
 - `hot.domains` — register, verify, list, and delete custom domains
 - `hot.sessions` — create and revoke scoped sessions
-- `hot.serviceKeys` — create and revoke scoped service keys
+- `hot.serviceKeys` — create and revoke scoped service keys; `update` changes `metadata` only (`null` clears it)
 - `hot.org` — view this environment's usage and limits
 - `hot.env` — read environment info, subscribe to environment events, and purge call traces
 - `hot.orgs` and `hot.apiKeys` — the org API (sub-organizations, environments and API keys); these need an org API key, see [Org API](#org-api)
@@ -179,6 +179,36 @@ done, so do not use it to wait for work.
 `stream:data` payload in order. The server can send a run's chunks, and even
 its `run:stop`, before its `run:start`; the SDK holds early chunks until it can
 tell which run they belong to.
+
+### Sending a publish again
+
+If `subscribeWithEvent` loses its connection before the server confirms the
+event, the event may or may not be published. By default the SDK resends that
+first request only after a 429 or 503, which prove nothing was published. To
+resend it after any lost connection or 5xx, give the event an ID of your own
+and set `retryPublish`:
+
+```typescript
+for await (const event of hot.streams.subscribeWithEvent(
+  { event_type: "order:created", event_data: { order: 42 }, event_id: crypto.randomUUID() },
+  { retryPublish: true },
+)) {
+  console.log(event.type);
+}
+```
+
+The server returns the first request's event and stream and publishes nothing
+new. A different event with the same ID fails with 409 `event_id_conflict`.
+
+**Do not set `retryPublish` against Hot 3.0.27 or older.** Those servers ignore
+`event_id` on this request, so a resend can publish the event twice. On 3.0.27,
+`events.publish` does honor it.
+
+### Rejected requests
+
+Hot servers newer than 3.0.27 reject input that older ones ignored: an unknown
+field when creating or changing a session, service key or API key is a 422, and
+an unknown `status`, `type` or `time_range` in `runs.list` is a 400.
 
 ### Requests without a helper
 
@@ -311,6 +341,13 @@ By default the proxy ignores a browser-supplied `stream_id` and starts a new
 stream for every request. Pass `allowStreamId` (a predicate that checks the
 caller owns the stream) to continue a stream; events on a continued stream are
 filtered to the runs of the event the request published.
+
+The proxy also ignores a browser-supplied `event_id` by default. Pass
+`allowEventId` (`true` or a predicate) to let a browser send a request again
+without publishing twice. A request that repeats an earlier event (same ID, type
+and data) is connected to that event's stream, so put the signed-in user's ID
+into `event_data` in `authorize`, as above, to keep one user's request from
+matching another's event. `authorize` can also set `event_id` itself.
 
 ## Org API
 

@@ -371,10 +371,12 @@ export interface FollowStreamOptions {
   correlator: RunCorrelator;
   reconnector: Reconnector;
   /**
-   * Whether a failed first connection may be opened again. Only for failures
-   * that prove nothing was published: no stream id yet and a 429 or 503.
+   * Which failures of the first connection, before `event:published`, open it
+   * again. `"rejected"`: only a 429 or 503, which prove nothing was published.
+   * `"transient"`: any failure a reconnect would retry, for a request that is
+   * safe to send again because its body has an `event_id`. Default `"rejected"`.
    */
-  retryOpen?: boolean;
+  retryOpen?: "rejected" | "transient";
 }
 
 const WOKE = Symbol("woke");
@@ -449,10 +451,11 @@ export async function* followStream(
     }
 
     if (!streamId) {
-      const resendable = options.retryOpen
-        && isHotApiError(failure)
-        && (failure.status === 429 || failure.status === 503);
-      if (!resendable) throw failure ?? new Error("stream ended before event:published was received");
+      failure ??= new Error("stream ended before event:published was received");
+      const resendable = options.retryOpen === "transient"
+        || (isHotApiError(failure) && (failure.status === 429 || failure.status === 503));
+      if (!resendable) throw failure;
+      progressed = false;
     }
     await reconnector.next(progressed, failure);
   }
