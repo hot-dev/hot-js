@@ -87,7 +87,7 @@ export class EventsResource {
           this.streams.subscribeOnce(streamId, { signal: connection }, STREAM_IDLE_TIMEOUT_MS),
         correlator,
         reconnector,
-        retryOpen: true,
+        retryOpen: "rejected",
       }),
       new RunCorrelator(),
       "Timeout waiting for run result",

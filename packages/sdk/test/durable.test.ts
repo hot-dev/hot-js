@@ -16,6 +16,7 @@ interface Call {
   method: string;
   path: string;
   at: number;
+  body: unknown;
 }
 
 function scripted(steps: Step[]) {
@@ -26,7 +27,7 @@ function scripted(steps: Step[]) {
     token: "token",
     fetch: async (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
-      calls.push({ method: init?.method ?? "GET", path: new URL(url).pathname, at: Date.now() - start });
+      calls.push({ method: init?.method ?? "GET", path: new URL(url).pathname, at: Date.now() - start, body: init?.body });
       const step = steps.shift();
       if (!step) throw new Error(`Unexpected request: ${init?.method} ${url}`);
       if ("network" in step) throw new TypeError("fetch failed");
@@ -120,6 +121,63 @@ describe("reconnect policy", () => {
     const lost = scripted([{ network: true }]);
     await expect(lost.hot.events.callHot("::app/fn")).rejects.toThrow("fetch failed");
     expect(lost.calls).toHaveLength(1);
+  });
+
+  describe("retryPublish", () => {
+    const body = { event_type: "x", event_data: { n: 1 }, event_id: "0f8fad5b-d9cb-469f-a165-70867728950e" };
+
+    it("re-sends the same publish after a lost connection, a 5xx and an early end", async () => {
+      const { hot, calls } = scripted([
+        { network: true },
+        { status: 500 },
+        { sse: [] },
+        { sse: [published, stop("r1", "ok")] },
+      ]);
+      const events = await collect(hot.streams.subscribeWithEvent(body, { retryPublish: true }));
+      expect(events.map((event) => event.type)).toEqual(["event:published", "run:stop"]);
+      expect(calls.map((call) => call.method)).toEqual(["POST", "POST", "POST", "POST"]);
+      expect(new Set(calls.map((call) => call.body))).toEqual(new Set([JSON.stringify(body)]));
+    });
+
+    it("stops publishing once the event is confirmed", async () => {
+      const { hot, calls } = scripted([
+        { sse: [published, start("r1")] },
+        { network: true },
+        { sse: [stop("r1", "ok")] },
+      ]);
+      await collect(hot.streams.subscribeWithEvent(body, { retryPublish: true }));
+      expect(calls.map((call) => call.method)).toEqual(["POST", "GET", "GET"]);
+    });
+
+    it("stops at once on a permanent error such as event_id_conflict", async () => {
+      const { hot, calls } = scripted([{ status: 409, code: "event_id_conflict" }]);
+      await expect(collect(hot.streams.subscribeWithEvent(body, { retryPublish: true })))
+        .rejects.toMatchObject({ status: 409, code: "event_id_conflict" });
+      expect(calls).toHaveLength(1);
+    });
+
+    it("gives up after maxAttempts", async () => {
+      const { hot, calls } = scripted([{ network: true }, { network: true }]);
+      await expect(collect(hot.streams.subscribeWithEvent(body, {
+        retryPublish: true, reconnect: { maxAttempts: 1 },
+      }))).rejects.toThrow("fetch failed");
+      expect(calls).toHaveLength(2);
+    });
+
+    it("needs an event_id", () => {
+      const { hot, calls } = scripted([]);
+      expect(() => hot.streams.subscribeWithEvent({ event_type: "x", event_data: {} }, { retryPublish: true }))
+        .toThrow(/event_id/);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("is off by default, even with an event_id", async () => {
+      for (const step of [{ network: true } as const, { status: 500 }]) {
+        const { hot, calls } = scripted([step]);
+        await expect(collect(hot.streams.subscribeWithEvent(body))).rejects.toThrow();
+        expect(calls).toHaveLength(1);
+      }
+    });
   });
 
   it("fails with a timeout, not a long sleep, when backoff would pass the deadline", async () => {

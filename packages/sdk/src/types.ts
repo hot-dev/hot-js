@@ -213,11 +213,18 @@ export interface RunStats {
   succeeded: number;
   failed: number;
   cancelled: number;
+  /** Failed attempts waiting for their scheduled retry. Hot 3.0.27 and older leave it out. */
+  pending_retry?: number;
 }
 
+/**
+ * Filters for `runs.list`. A `status`, `type` or `time_range` the server does
+ * not know fails with a 400; Hot 3.0.27 and older ignore it.
+ */
 export interface RunListQuery extends ListQuery {
-  status?: "running" | "succeeded" | "failed" | "cancelled" | string;
+  status?: "running" | "succeeded" | "failed" | "cancelled" | "pending_retry" | string;
   type?: "call" | "event" | "schedule" | "run" | "eval" | "repl" | string;
+  /** ISO 8601 duration of at most 10 years, such as `P7D` or `PT1H`, or `all`. */
   time_range?: string;
   /** Needs a Hot server newer than 3.0.4, as do `stream_id` and `function`. An older one ignores them. */
   project_id?: string;
@@ -378,6 +385,13 @@ export interface SubscribeWithEventRequest {
   event_type: string;
   event_data: unknown;
   stream_id?: string;
+  /**
+   * UUID you choose for the event, which makes the request safe to send again:
+   * the same event returns the first request's stream and publishes nothing
+   * new, and a different event with this ID fails with 409
+   * `event_id_conflict`. Hot 3.0.27 and older ignore it on this request.
+   */
+  event_id?: string;
 }
 
 export interface SubscribeWithEventParams {
@@ -431,6 +445,10 @@ export interface CreateServiceKeyRequest {
 }
 
 export interface UpdateServiceKeyRequest {
+  /**
+   * Replaces the key's metadata. Leave it out to keep the current metadata, or
+   * send `null` to clear it. Hot 3.0.27 and older clear it in both cases.
+   */
   metadata?: unknown;
 }
 
