@@ -4,7 +4,13 @@ import { STREAM_IDLE_TIMEOUT_MS, waitForSnapshot } from "../streaming/durable.js
 import { consumeSseResponse } from "../streaming/sse.js";
 import type { RunUpdateEvent } from "../streaming/types.js";
 import { HotRunError } from "../streaming/wait.js";
-import type { CallPurgeResponse, RunListQuery, RunRecord, RunStats } from "../types.js";
+import type {
+  CallPurgeResponse,
+  CancelRunRequest,
+  RunListQuery,
+  RunRecord,
+  RunStats,
+} from "../types.js";
 
 export { HotRunError };
 
@@ -37,6 +43,22 @@ export class RunsResource {
     const envelope = await this.http.requestJson<RunRecord>("GET", `/runs/${enc(runId)}`, {
       signal: options?.signal,
     });
+    return envelope.data;
+  }
+
+  /**
+   * Ask for a run to stop, and return the run as it is now. A running one stops
+   * shortly after, so its `status` is usually still `running`; `wait` throws
+   * `HotRunError` once it is `cancelled`. One that waits for its next retry is
+   * cancelled at once. A run that has already ended throws `HotApiError` with
+   * status 409 and code `run_not_active`. Needs Hot 3.0.30 or newer.
+   */
+  async cancel(runId: string, body?: CancelRunRequest, options?: { signal?: AbortSignal }) {
+    const envelope = await this.http.requestJson<RunRecord>(
+      "POST",
+      `/runs/${enc(runId)}/cancel`,
+      { body: JSON.stringify(body ?? {}), signal: options?.signal },
+    );
     return envelope.data;
   }
 
