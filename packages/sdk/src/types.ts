@@ -633,6 +633,11 @@ export interface PurgeOrgCallsQuery extends Query {
   include_sub_orgs?: boolean;
 }
 
+export interface CancelRunRequest {
+  /** Becomes part of the cancelled run's result. At most 500 characters. */
+  reason?: string;
+}
+
 /** The outcome of one call-trace purge request. */
 export interface CallPurgeResponse {
   calls_deleted: number;
