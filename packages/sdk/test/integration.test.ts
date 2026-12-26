@@ -3,7 +3,7 @@
 // integration/run.sh; without HOT_TEST_API_KEY set, the suite is skipped.
 import { describe, expect, it } from "vitest";
 import { HotClient } from "../src/client.js";
-import { waitForRunResult } from "../src/streaming/wait.js";
+import { HotRunError, waitForRunResult } from "../src/streaming/wait.js";
 
 const apiKey = process.env.HOT_TEST_API_KEY;
 const baseUrl = process.env.HOT_TEST_BASE_URL ?? "http://localhost:4681";
@@ -130,5 +130,31 @@ describe.skipIf(!apiKey)("hot dev integration", () => {
     await expect(hot.events.callHot("::fixture::sdk/always-fail")).rejects.toThrow(
       "sdk fixture failure",
     );
+  });
+
+  it("cancels a run", { timeout: 60_000 }, async () => {
+    const hot = client();
+
+    let runId: string | undefined;
+    for await (const event of hot.streams.subscribeWithEvent({
+      event_type: "sdk:slow",
+      event_data: {},
+    })) {
+      if (event.type === "run:start") {
+        runId = event.run?.run_id;
+        break;
+      }
+    }
+    expect(runId).toBeTypeOf("string");
+
+    const asked = await hot.runs.cancel(runId!, { reason: "sdk fixture cancel" });
+    expect(asked.run_id).toBe(runId);
+    const ended = await hot.runs.wait(runId!, { timeoutMs: 30_000 }).catch((error: unknown) => error);
+    expect(ended).toBeInstanceOf(HotRunError);
+    expect((ended as HotRunError).run.status).toBe("cancelled");
+    expect(JSON.stringify((ended as HotRunError).run.result)).toContain("sdk fixture cancel");
+
+    const refused = await hot.runs.cancel(runId!).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ status: 409, code: "run_not_active" });
   });
 });

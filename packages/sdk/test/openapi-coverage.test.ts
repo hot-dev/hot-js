@@ -64,6 +64,7 @@ const coverage: Record<string, CoverageEntry> = {
   "GET /v1/runs/stats": { sdk: "runs.stats" },
   "GET /v1/runs/{run_id}": { sdk: "runs.get" },
   "GET /v1/runs/{run_id}/subscribe": { sdk: "runs.subscribe" },
+  "POST /v1/runs/{run_id}/cancel": { sdk: "runs.cancel" },
   "GET /v1/tasks/{task_id}": { sdk: "tasks.get" },
   "GET /v1/tasks/{task_id}/subscribe": { sdk: "tasks.subscribe" },
   "POST /v1/events": { sdk: "events.publish" },

@@ -88,7 +88,7 @@ await hot.events.publish(event);
 
 - `hot.events` — publish, list, get, and inspect event runs (plus `callHot(fn, args)`)
 - `hot.streams` — subscribe to run and task updates and publish events atomically (reconnects automatically across the 5-minute SSE timeout; pass `{ reconnect: false }` to opt out)
-- `hot.runs` — list, inspect, subscribe to, and wait for durable runs
+- `hot.runs` — list, inspect, cancel (`cancel(runId, { reason })`, Hot 3.0.30+), subscribe to, and wait for durable runs
 - `hot.tasks` — get, subscribe to, and wait for durable background tasks
 - `hot.files` — upload, download, list, and delete files (including multipart uploads)
 - `hot.blobs` — download the raw bytes of a large payload spilled to blob storage (environment API key)

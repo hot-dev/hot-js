@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HotClient } from "../src/index.js";
+import { HotApiError, HotClient } from "../src/index.js";
 
 function runEvent(status: string, result?: unknown): Response {
   const run = {
@@ -24,6 +24,34 @@ function runEvent(status: string, result?: unknown): Response {
 }
 
 describe("runs", () => {
+  it("cancels a run and raises when it has already ended", async () => {
+    const seen: unknown[] = [];
+    const hot = new HotClient({
+      baseUrl: "http://hot.test",
+      token: "token",
+      fetch: async (input, init) => {
+        const { pathname } = new URL(String(input));
+        seen.push([init?.method, pathname, JSON.parse(String(init?.body))]);
+        if (pathname === "/v1/runs/ended/cancel") {
+          const error = { code: "run_not_active", message: "The run has already ended: succeeded" };
+          return Response.json({ error }, { status: 409 });
+        }
+        return Response.json({ data: { run_id: "r1", status: "running" }, meta: {} }, { status: 202 });
+      },
+    });
+
+    await expect(hot.runs.cancel("r1")).resolves.toEqual({ run_id: "r1", status: "running" });
+    await hot.runs.cancel("r1", { reason: "Started by mistake" });
+    const refused = await hot.runs.cancel("ended").catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(HotApiError);
+    expect(refused).toMatchObject({ status: 409, code: "run_not_active" });
+    expect(seen).toEqual([
+      ["POST", "/v1/runs/r1/cancel", {}],
+      ["POST", "/v1/runs/r1/cancel", { reason: "Started by mistake" }],
+      ["POST", "/v1/runs/ended/cancel", {}],
+    ]);
+  });
+
   it("returns an already-succeeded durable snapshot", async () => {
     const hot = new HotClient({
       baseUrl: "http://hot.test",
